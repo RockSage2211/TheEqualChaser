@@ -1,0 +1,7 @@
+{
+  "appId": "com.livechase.app",
+  "appName": "Live Chase",
+  "webDir": "www",
+  "backgroundColor": "#0e1220",
+  "android": { "allowMixedContent": false }
+}

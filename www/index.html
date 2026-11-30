@@ -1,0 +1,521 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover"/>
+<meta name="theme-color" content="#0e1220"/>
+<title>Live Chase</title>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"/>
+<style>
+  :root{
+    --bg:#0e1220; --panel:rgba(14,18,32,.88); --panel-solid:#121830;
+    --text:#f3f5fb; --muted:#9aa3bd; --line:rgba(255,255,255,.08);
+    --blue:#4f8cff; --red:#ff4d5e; --green:#2ee59d; --amber:#ffb84d;
+    --sat:env(safe-area-inset-top,0px); --sab:env(safe-area-inset-bottom,0px);
+  }
+  *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+  html,body{margin:0;height:100%;overflow:hidden;background:var(--bg);color:var(--text);
+    font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;user-select:none;-webkit-user-select:none}
+  #map{position:absolute;inset:0;background:#e9edf3}
+
+  /* ---------- HUD ---------- */
+  #hud{position:absolute;top:calc(var(--sat) + 10px);left:10px;right:70px;z-index:500;display:flex;flex-direction:column;gap:8px;pointer-events:none}
+  .stats{display:grid;grid-template-columns:repeat(3,1fr);gap:1px;background:var(--line);border-radius:18px;overflow:hidden;
+    backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);box-shadow:0 8px 24px rgba(0,0,0,.25)}
+  .stat{background:var(--panel);padding:10px 6px 8px;text-align:center}
+  .stat b{display:block;font-size:1.25rem;font-variant-numeric:tabular-nums;letter-spacing:-.01em}
+  .stat span{font-size:.62rem;text-transform:uppercase;letter-spacing:.08em;color:var(--muted)}
+  #gap{align-self:flex-start;display:none;align-items:center;gap:8px;padding:8px 14px;border-radius:999px;background:var(--panel);
+    font-weight:600;font-size:.9rem;backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);box-shadow:0 6px 18px rgba(0,0,0,.25)}
+  #gap i{width:10px;height:10px;border-radius:50%;background:var(--green);box-shadow:0 0 10px var(--green)}
+  #gap.warn i{background:var(--amber);box-shadow:0 0 10px var(--amber)}
+  #gap.danger i{background:var(--red);box-shadow:0 0 12px var(--red);animation:blink .5s infinite alternate}
+  @keyframes blink{to{opacity:.3}}
+  body[data-phase="chase"] #gap{display:inline-flex}
+
+  /* ---------- FABs ---------- */
+  #fabs{position:absolute;top:calc(var(--sat) + 10px);right:10px;z-index:500;display:flex;flex-direction:column;gap:10px}
+  .fab{width:48px;height:48px;border-radius:16px;border:1px solid var(--line);background:var(--panel);color:var(--text);
+    font-size:1.25rem;display:grid;place-items:center;cursor:pointer;backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);
+    box-shadow:0 6px 18px rgba(0,0,0,.25);transition:transform .12s,background .2s}
+  .fab:active{transform:scale(.92)}
+  .fab.on{background:var(--blue);border-color:transparent}
+  .fab.armed{background:var(--green);color:#052e1f;border-color:transparent;animation:pulse 1s infinite alternate}
+  .fab:disabled{opacity:.4}
+  @keyframes pulse{to{transform:scale(1.08)}}
+  body:not([data-phase="idle"]) #flagBtn{display:none}
+
+  /* ---------- Bottom panel ---------- */
+  #panel{position:absolute;left:0;right:0;bottom:0;z-index:600;background:var(--panel-solid);border-radius:26px 26px 0 0;
+    padding:10px 20px calc(var(--sab) + 18px);box-shadow:0 -10px 40px rgba(0,0,0,.35);border-top:1px solid var(--line)}
+  .grab{width:42px;height:4px;border-radius:4px;background:var(--line);margin:0 auto 12px}
+  .brand{display:flex;align-items:baseline;justify-content:space-between}
+  .brand h1{margin:0;font-size:1.35rem;letter-spacing:-.02em}
+  .brand small{color:var(--muted)}
+  .row{margin-top:14px}
+  .row .lbl{display:flex;justify-content:space-between;font-size:.85rem;color:var(--muted);margin-bottom:8px}
+  .row .lbl b{color:var(--text);font-variant-numeric:tabular-nums}
+  input[type=range]{-webkit-appearance:none;appearance:none;width:100%;height:6px;border-radius:6px;background:var(--line);outline:none;margin:0}
+  input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:26px;height:26px;border-radius:50%;background:var(--blue);
+    border:3px solid var(--panel-solid);box-shadow:0 0 0 2px var(--blue)}
+  #best{margin-top:14px;font-size:.8rem;color:var(--muted);text-align:center}
+  button.btn{width:100%;border:0;border-radius:16px;padding:16px;font-size:1.05rem;font-weight:700;cursor:pointer;
+    color:#fff;transition:transform .1s,opacity .2s}
+  button.btn:active{transform:scale(.98)}
+  #go{margin-top:16px;background:linear-gradient(135deg,#4f8cff,#7a5cff);box-shadow:0 8px 22px rgba(79,140,255,.35)}
+  #go:disabled{opacity:.5}
+  #stop{margin-top:0;background:rgba(255,77,94,.15);color:var(--red);border:1px solid rgba(255,77,94,.4)}
+  .only-idle,.only-run,.only-ended{display:none}
+  body[data-phase="idle"] .only-idle{display:block}
+  body[data-phase="countdown"] .only-run,body[data-phase="chase"] .only-run{display:block}
+  body[data-phase="ended"] .only-ended{display:block}
+  body[data-phase="countdown"] #panel,body[data-phase="chase"] #panel{padding-top:8px}
+  body[data-phase="countdown"] .grab,body[data-phase="chase"] .grab{display:none}
+
+  /* ---------- Countdown ---------- */
+  #count{position:absolute;inset:0;z-index:700;display:none;flex-direction:column;align-items:center;justify-content:center;
+    background:rgba(8,10,20,.55);backdrop-filter:blur(3px);-webkit-backdrop-filter:blur(3px);pointer-events:none}
+  body[data-phase="countdown"] #count{display:flex}
+  #count p{margin:0 0 4px;color:#fff;font-weight:600;letter-spacing:.14em;text-transform:uppercase;font-size:.85rem}
+  #count b{font-size:7.5rem;line-height:1;color:#fff;text-shadow:0 8px 40px rgba(79,140,255,.9)}
+  #count span{margin-top:6px;color:#cbd3ee}
+
+  /* ---------- Toast ---------- */
+  #toast{position:absolute;left:50%;bottom:calc(var(--sab) + 250px);transform:translate(-50%,10px);z-index:800;max-width:86%;
+    background:rgba(10,12,22,.92);color:#fff;padding:10px 16px;border-radius:14px;font-size:.9rem;text-align:center;
+    opacity:0;pointer-events:none;transition:.25s}
+  #toast.show{opacity:1;transform:translate(-50%,0)}
+
+  /* ---------- Result modal ---------- */
+  #modal{position:absolute;inset:0;z-index:900;display:none;align-items:center;justify-content:center;background:rgba(5,7,15,.72);padding:20px}
+  #modal.show{display:flex}
+  .card{width:100%;max-width:380px;background:var(--panel-solid);border:1px solid var(--line);border-radius:26px;padding:26px 22px 22px;
+    text-align:center;box-shadow:0 20px 60px rgba(0,0,0,.5);animation:pop .3s cubic-bezier(.2,1.3,.4,1)}
+  @keyframes pop{from{transform:scale(.85);opacity:0}}
+  .card .emoji{font-size:3.2rem}
+  .card h2{margin:6px 0 4px;font-size:1.6rem}
+  .card.lose h2{color:var(--red)} .card.win h2{color:var(--green)} .card.quit h2{color:var(--amber)}
+  .card p{margin:0;color:var(--muted)}
+  .grid{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:20px 0}
+  .grid div{background:rgba(255,255,255,.04);border-radius:14px;padding:12px 6px}
+  .grid b{display:block;font-size:1.2rem;font-variant-numeric:tabular-nums}
+  .grid span{font-size:.65rem;text-transform:uppercase;letter-spacing:.08em;color:var(--muted)}
+  .btns{display:flex;gap:10px}
+  .btns .btn{padding:14px}
+  .btn.sec{background:rgba(255,255,255,.08)}
+  .btn.pri{background:linear-gradient(135deg,#4f8cff,#7a5cff)}
+  #newBest{color:var(--amber);font-weight:700;margin-top:-8px;margin-bottom:10px;display:none}
+
+  /* ---------- Map markers ---------- */
+  .dot{position:relative;width:22px;height:22px}
+  .dot::before{content:"";position:absolute;inset:0;border-radius:50%;background:var(--c);opacity:.35;animation:ring 1.6s infinite}
+  .dot i{position:absolute;inset:4px;border-radius:50%;background:var(--c);border:3px solid #fff;box-shadow:0 2px 8px rgba(0,0,0,.4)}
+  .dot.user{--c:#4f8cff} .dot.chaser{--c:#ff4d5e}
+  @keyframes ring{from{transform:scale(.6);opacity:.6}to{transform:scale(2.2);opacity:0}}
+  .flag{font-size:2.4rem;line-height:1;filter:drop-shadow(0 3px 3px rgba(0,0,0,.35))}
+  .leaflet-control-zoom{display:none}
+  .leaflet-control-attribution{font-size:9px !important;margin-bottom:0;opacity:.8}
+  body:not([data-phase="idle"]):not([data-phase="ended"]) .leaflet-control-attribution{display:none}
+</style>
+</head>
+<body data-phase="idle">
+
+<div id="map"></div>
+
+<div id="hud">
+  <div class="stats">
+    <div class="stat"><b id="sDist">0.00</b><span>km</span></div>
+    <div class="stat"><b id="sTime">00:00</b><span>time</span></div>
+    <div class="stat"><b id="sSpeed">0.0</b><span>km/h</span></div>
+  </div>
+  <div id="gap"><i></i><span id="gapTxt">Chaser 0 m behind</span></div>
+</div>
+
+<div id="fabs">
+  <button class="fab on" id="followBtn" title="Follow &amp; rotate">🧭</button>
+  <button class="fab" id="flagBtn" title="Finish flag">🏁</button>
+  <button class="fab" id="locBtn" title="Centre on me">🎯</button>
+</div>
+
+<div id="count"><p>Run! Chaser starts in</p><b id="countNum">10</b><span>Keep moving to build your lead</span></div>
+
+<section id="panel">
+  <div class="grab"></div>
+  <div class="only-idle">
+    <div class="brand"><h1>Live Chase</h1><small id="gpsState">Finding GPS…</small></div>
+    <div class="row">
+      <div class="lbl"><span>Head start</span><b><span id="delayVal">10</span> s</b></div>
+      <input type="range" id="delay" min="1" max="60" value="10"/>
+    </div>
+    <div class="row">
+      <div class="lbl"><span>Chaser minimum speed</span><b><span id="minVal">5</span> km/h</b></div>
+      <input type="range" id="minSpeed" min="0" max="30" value="5"/>
+    </div>
+    <div id="best"></div>
+  </div>
+  <button class="btn only-idle" id="go" disabled>Start run</button>
+  <button class="btn only-ended" id="again" style="background:linear-gradient(135deg,#4f8cff,#7a5cff)">New game</button>
+  <button class="btn only-run" id="stop">Give up</button>
+</section>
+
+<div id="toast"></div>
+
+<div id="modal">
+  <div class="card" id="card">
+    <div class="emoji" id="rEmoji">💀</div>
+    <h2 id="rTitle">Caught!</h2>
+    <p id="rMsg"></p>
+    <div class="grid">
+      <div><b id="rDist">0.00</b><span>km</span></div>
+      <div><b id="rTime">00:00</b><span>time</span></div>
+      <div><b id="rAvg">0.0</b><span>avg km/h</span></div>
+      <div><b id="rBest">0.00</b><span>best km</span></div>
+    </div>
+    <div id="newBest">🏆 New personal best!</div>
+    <div class="btns">
+      <button class="btn sec" id="viewRun">View run</button>
+      <button class="btn pri" id="retry">Retry</button>
+    </div>
+  </div>
+</div>
+
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script src="https://unpkg.com/leaflet-rotate@0.2.8/dist/leaflet-rotate-src.js"></script>
+<script>
+(() => {
+  const $ = id => document.getElementById(id);
+  const CATCH_RADIUS = 6;      // metres
+  const FINISH_RADIUS = 12;    // metres
+  const MAX_ACCURACY = 50;     // ignore fixes worse than this (m)
+
+  /* ---------- settings ---------- */
+  const store = {
+    get(k, d){ try{ const v = localStorage.getItem('livechase.'+k); return v===null?d:JSON.parse(v); }catch(e){ return d; } },
+    set(k, v){ try{ localStorage.setItem('livechase.'+k, JSON.stringify(v)); }catch(e){} }
+  };
+  $('delay').value = store.get('delay', 10);
+  $('minSpeed').value = store.get('minSpeed', 5);
+  $('delayVal').textContent = $('delay').value;
+  $('minVal').textContent = $('minSpeed').value;
+  $('delay').oninput = e => { $('delayVal').textContent = e.target.value; store.set('delay', +e.target.value); };
+  $('minSpeed').oninput = e => { $('minVal').textContent = e.target.value; store.set('minSpeed', +e.target.value); };
+  let bestKm = store.get('bestKm', 0);
+  const showBest = () => $('best').textContent = bestKm ? `🏆 Best run: ${bestKm.toFixed(2)} km` : 'Run away from your own ghost. Place a 🏁 to race to a finish.';
+  showBest();
+
+  /* ---------- native bridges (Capacitor) with web fallbacks ---------- */
+  const Cap = window.Capacitor;
+  const native = !!(Cap && Cap.isNativePlatform && Cap.isNativePlatform());
+  const Plug = (Cap && Cap.Plugins) || {};
+  function buzz(pattern){
+    try{
+      if (native && Plug.Haptics){
+        const total = [].concat(pattern).filter((_, i) => i % 2 === 0).reduce((a, b) => a + b, 0);
+        Plug.Haptics.vibrate({ duration: Math.min(total, 1000) });
+      } else if (navigator.vibrate) navigator.vibrate(pattern);
+    }catch(e){}
+  }
+  let wakeLock = null;
+  async function keepAwake(on){
+    try{
+      if (on && navigator.wakeLock){ wakeLock = await navigator.wakeLock.request('screen'); }
+      else if (wakeLock){ await wakeLock.release(); wakeLock = null; }
+    }catch(e){}
+  }
+
+  /* ---------- map ---------- */
+  const map = L.map('map', {
+    rotate: true, touchRotate: false, rotateControl: false, bearing: 0,
+    zoomControl: false, attributionControl: true, maxZoom: 20, minZoom: 3
+  });
+  L.tileLayer('https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png', {
+    subdomains: 'abcd', maxZoom: 20, maxNativeZoom: 19,
+    attribution: '&copy; OpenStreetMap contributors &copy; CARTO'
+  }).addTo(map);
+  map.attributionControl.setPrefix('');
+  map.setView([34.6953, 33.0827], 15);
+  const setBearing = b => { if (typeof map.setBearing === 'function') map.setBearing(b); };
+
+  const mkDot = cls => L.divIcon({ className: '', html: `<div class="dot ${cls}"><i></i></div>`, iconSize: [22, 22], iconAnchor: [11, 11] });
+  const flagIcon = L.divIcon({ className: '', html: '<div class="flag">🏁</div>', iconSize: [40, 40], iconAnchor: [8, 38] });
+  const trail = L.polyline([], { color: '#4f8cff', weight: 5, opacity: .85, lineCap: 'round', lineJoin: 'round' }).addTo(map);
+
+  /* ---------- state ---------- */
+  const S = {
+    phase: 'idle', route: [], dist: 0, speedKmh: 0, start: null, last: null, prevFix: null,
+    follow: true, placing: false, userMarker: null, chaserMarker: null, finish: null, finishLine: null,
+    chaser: { idx: 0, f: 0 }, bearing: 0, cdTimer: null, raf: null, fix: null, lastResult: null,
+    vibNear: false, vibClose: false
+  };
+  const fmtTime = ms => { const s = Math.floor(ms / 1000); return String(Math.floor(s / 60)).padStart(2, '0') + ':' + String(s % 60).padStart(2, '0'); };
+  const setPhase = p => { S.phase = p; document.body.dataset.phase = p; };
+
+  let toastT;
+  function toast(msg, ms = 2600){
+    const t = $('toast'); t.textContent = msg; t.classList.add('show');
+    clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove('show'), ms);
+  }
+
+  function renderStats(){
+    const elapsed = S.start ? Date.now() - S.start : 0;
+    $('sDist').textContent = (S.dist / 1000).toFixed(2);
+    $('sTime').textContent = fmtTime(elapsed);
+    $('sSpeed').textContent = S.speedKmh.toFixed(1);
+  }
+  setInterval(() => { if (S.phase === 'countdown' || S.phase === 'chase') renderStats(); }, 500);
+
+  /* ---------- follow / buttons ---------- */
+  function renderFollow(){ $('followBtn').classList.toggle('on', S.follow); }
+  $('followBtn').onclick = () => {
+    S.follow = !S.follow; renderFollow();
+    if (S.follow && S.userMarker) map.panTo(S.userMarker.getLatLng());
+    if (!S.follow){ setBearing(0); S.bearing = 0; }
+    toast(S.follow ? 'Follow & rotate on' : 'Follow off');
+  };
+  $('locBtn').onclick = () => {
+    if (!S.userMarker) return toast('Waiting for GPS…');
+    map.setView(S.userMarker.getLatLng(), Math.max(map.getZoom(), 17));
+  };
+  map.on('dragstart', () => { if (S.follow && !S.placing){ S.follow = false; renderFollow(); setBearing(0); S.bearing = 0; } });
+
+  /* ---------- finish flag ---------- */
+  function renderFlagBtn(){
+    const b = $('flagBtn');
+    b.textContent = S.finish ? '✖️' : '🏁';
+    b.classList.toggle('armed', S.placing);
+  }
+  $('flagBtn').onclick = () => {
+    if (S.phase !== 'idle') return;
+    if (S.finish){ clearFinish(); toast('Finish flag removed'); return; }
+    S.placing = !S.placing;
+    if (S.placing){ S.follow = false; renderFollow(); setBearing(0); S.bearing = 0; toast('Tap the map to place the finish flag', 4000); }
+    renderFlagBtn();
+  };
+  map.on('click', e => {
+    if (!S.placing) return;
+    S.finish = L.marker(e.latlng, { icon: flagIcon, interactive: false }).addTo(map);
+    S.placing = false; S.follow = true; renderFollow(); renderFlagBtn(); updateFinishLine();
+    if (S.userMarker) map.panTo(S.userMarker.getLatLng());
+    toast('Finish flag placed — reach it before you are caught!');
+  });
+  function clearFinish(){
+    if (S.finish) map.removeLayer(S.finish);
+    if (S.finishLine) map.removeLayer(S.finishLine);
+    S.finish = S.finishLine = null; S.placing = false; renderFlagBtn();
+  }
+  function updateFinishLine(){
+    if (!S.finish || !S.userMarker){ if (S.finishLine){ map.removeLayer(S.finishLine); S.finishLine = null; } return; }
+    const pts = [S.userMarker.getLatLng(), S.finish.getLatLng()];
+    if (S.finishLine) S.finishLine.setLatLngs(pts);
+    else S.finishLine = L.polyline(pts, { color: '#14b87a', weight: 3, dashArray: '6 10' }).addTo(map);
+  }
+
+  /* ---------- geolocation ---------- */
+  function bearingBetween(a, b){
+    const r = d => d * Math.PI / 180, d2 = x => x * 180 / Math.PI;
+    const dl = r(b.lng - a.lng);
+    const y = Math.sin(dl) * Math.cos(r(b.lat));
+    const x = Math.cos(r(a.lat)) * Math.sin(r(b.lat)) - Math.sin(r(a.lat)) * Math.cos(r(b.lat)) * Math.cos(dl);
+    return (d2(Math.atan2(y, x)) + 360) % 360;
+  }
+  function smoothBearing(target){
+    let diff = target - S.bearing;
+    if (diff > 180) diff -= 360; if (diff < -180) diff += 360;
+    S.bearing = (S.bearing + diff * 0.12 + 360) % 360;
+    setBearing(S.bearing);
+  }
+
+  function onFix(pos){
+    const c = pos.coords, now = Date.now();
+    if (c.accuracy && c.accuracy > MAX_ACCURACY && S.fix) return;       // drop junk fixes
+    const ll = L.latLng(c.latitude, c.longitude);
+    const first = !S.fix;
+    S.fix = ll;
+    $('gpsState').textContent = '● GPS ' + (c.accuracy ? `±${Math.round(c.accuracy)} m` : 'ok');
+    $('gpsState').style.color = '#2ee59d';
+    if (S.phase === 'idle') $('go').disabled = false;
+
+    if (!S.userMarker) S.userMarker = L.marker(ll, { icon: mkDot('user'), interactive: false, zIndexOffset: 1000 }).addTo(map);
+    else S.userMarker.setLatLng(ll);
+    if (first) map.setView(ll, 18);
+
+    if (S.follow){
+      map.panTo(ll, { animate: true, duration: .5 });
+      if (S.prevFix && ll.distanceTo(S.prevFix) > 2){
+        smoothBearing(bearingBetween(S.prevFix, ll));
+        S.prevFix = ll;
+      } else if (!S.prevFix) S.prevFix = ll;
+    }
+    updateFinishLine();
+
+    if (S.phase === 'countdown' || S.phase === 'chase') record(ll, c, now);
+    if (S.phase === 'chase' && S.finish && ll.distanceTo(S.finish.getLatLng()) < FINISH_RADIUS) endRun('win');
+  }
+
+  function record(ll, c, now){
+    if (!S.last){
+      S.route.push({ lat: ll.lat, lng: ll.lng, t: now });
+      S.last = { ll, t: now }; S.start = now; trail.setLatLngs([ll]); return;
+    }
+    const d = ll.distanceTo(S.last.ll);
+    const dt = (now - S.last.t) / 1000;
+    if (d < 1.5 && dt < 2){ return; }
+    S.dist += d;
+    S.speedKmh = (typeof c.speed === 'number' && c.speed >= 0) ? c.speed * 3.6 : (dt > 0 ? d / dt * 3.6 : 0);
+    S.route.push({ lat: ll.lat, lng: ll.lng, t: now });
+    trail.addLatLng(ll);
+    S.last = { ll, t: now };
+  }
+
+  let watchStop = null;
+  async function startGps(){
+    const fail = msg => { $('gpsState').textContent = '● ' + msg; $('gpsState').style.color = '#ff4d5e'; toast(msg, 4000); };
+    const opts = { enableHighAccuracy: true, maximumAge: 500, timeout: 15000 };
+    try{
+      if (native && Plug.Geolocation){
+        const perm = await Plug.Geolocation.requestPermissions();
+        if (perm.location === 'denied') return fail('Location permission denied');
+        const id = await Plug.Geolocation.watchPosition(opts, (pos, err) => {
+          if (err) return fail('GPS signal lost'); if (pos) onFix(pos);
+        });
+        watchStop = () => Plug.Geolocation.clearWatch({ id });
+      } else if (navigator.geolocation){
+        const id = navigator.geolocation.watchPosition(onFix, e => fail(e.code === 1 ? 'Location permission denied' : 'GPS unavailable'), opts);
+        watchStop = () => navigator.geolocation.clearWatch(id);
+      } else fail('Geolocation not supported');
+    }catch(e){ fail('Could not start GPS'); }
+  }
+
+  /* ---------- game flow ---------- */
+  $('go').onclick = startRun;
+  $('again').onclick = resetGame;
+  $('retry').onclick = () => { $('modal').classList.remove('show'); resetGame(); };
+  $('viewRun').onclick = () => {
+    $('modal').classList.remove('show');
+    S.follow = false; renderFollow(); setBearing(0); S.bearing = 0;
+    if (S.route.length > 1) map.fitBounds(trail.getBounds(), { padding: [60, 60] });
+  };
+  $('stop').onclick = () => {
+    if (S.phase === 'countdown'){ resetGame(); toast('Run cancelled'); }
+    else if (S.phase === 'chase') endRun('quit');
+  };
+
+  function startRun(){
+    if (!S.fix) return toast('Waiting for GPS fix…');
+    clearTimeout(toastT); $('toast').classList.remove('show');
+    S.placing = false; renderFlagBtn();
+    S.follow = true; renderFollow();
+    S.route = []; S.dist = 0; S.speedKmh = 0; S.start = null; S.last = null; S.prevFix = null;
+    trail.setLatLngs([]); renderStats();
+    map.setView(S.fix, Math.max(map.getZoom(), 18));
+    setPhase('countdown'); keepAwake(true);
+    // seed the route at the current position so the chaser always has a start point
+    record(S.fix, {}, Date.now());
+    let remaining = +$('delay').value; $('countNum').textContent = remaining;
+    buzz(80);
+    S.cdTimer = setInterval(() => {
+      remaining--; $('countNum').textContent = Math.max(remaining, 0);
+      if (remaining <= 0){ clearInterval(S.cdTimer); S.cdTimer = null; beginChase(); }
+    }, 1000);
+  }
+
+  function beginChase(){
+    if (S.route.length < 2){
+      toast('You need to move during the head start! Try again.', 3500);
+      resetGame(); return;
+    }
+    S.chaser = { idx: 0, f: 0 };
+    S.vibNear = S.vibClose = false;
+    S.chaserMarker = L.marker([S.route[0].lat, S.route[0].lng], { icon: mkDot('chaser'), interactive: false, zIndexOffset: 900 }).addTo(map);
+    setPhase('chase'); buzz([200]);
+    let lastT = performance.now();
+    const frame = t => {
+      if (S.phase !== 'chase') return;
+      const dt = Math.min((t - lastT) / 1000, 0.25); lastT = t;
+      moveChaser(dt); checkCatch();
+      S.raf = requestAnimationFrame(frame);
+    };
+    S.raf = requestAnimationFrame(frame);
+  }
+
+  function moveChaser(dt){
+    const c = S.chaser, r = S.route, minMps = (+$('minSpeed').value) / 3.6;
+    let left = dt;
+    while (left > 0 && c.idx < r.length - 1){
+      const a = r[c.idx], b = r[c.idx + 1];
+      const len = L.latLng(a.lat, a.lng).distanceTo(L.latLng(b.lat, b.lng));
+      if (len < 0.05){ c.idx++; c.f = 0; continue; }
+      const ut = (b.t - a.t) / 1000;
+      const v = Math.max(ut > 0 ? len / ut : 0, minMps);
+      if (v < 0.05) break;
+      const need = (1 - c.f) * len / v;
+      if (left >= need){ left -= need; c.idx++; c.f = 0; }
+      else { c.f += left * v / len; left = 0; }
+    }
+    let lat, lng;
+    if (c.idx < r.length - 1){
+      const a = r[c.idx], b = r[c.idx + 1];
+      lat = a.lat + (b.lat - a.lat) * c.f; lng = a.lng + (b.lng - a.lng) * c.f;
+    } else { const e = r[r.length - 1]; lat = e.lat; lng = e.lng; }
+    S.chaserMarker.setLatLng([lat, lng]);
+  }
+
+  function checkCatch(){
+    if (!S.userMarker || !S.chaserMarker) return;
+    const d = S.userMarker.getLatLng().distanceTo(S.chaserMarker.getLatLng());
+    const g = $('gap');
+    g.className = d < 15 ? 'danger' : d < 40 ? 'warn' : '';
+    $('gapTxt').textContent = `Chaser ${Math.round(d)} m behind`;
+    if (d < 25 && !S.vibClose){ S.vibClose = true; buzz([100, 80, 100, 80, 100]); } else if (d >= 25) S.vibClose = false;
+    if (d < CATCH_RADIUS) endRun('lose');
+  }
+
+  function endRun(kind){
+    if (S.phase !== 'chase') return;
+    cancelAnimationFrame(S.raf);
+    const elapsed = Date.now() - S.start;
+    setPhase('ended'); keepAwake(false); renderStats();
+    $('gap').className = '';
+    const km = S.dist / 1000;
+    const avg = elapsed > 0 ? km / (elapsed / 3600000) : 0;
+    const isBest = kind !== 'win' ? km > bestKm : km > bestKm;
+    if (km > bestKm && km > 0.01){ bestKm = km; store.set('bestKm', bestKm); } else if (!(isBest)) { /* keep */ }
+    const newBest = isBest && km > 0.01;
+    const card = $('card');
+    card.className = 'card ' + (kind === 'win' ? 'win' : kind === 'lose' ? 'lose' : 'quit');
+    $('rEmoji').textContent = kind === 'win' ? '🏆' : kind === 'lose' ? '💀' : '🏳️';
+    $('rTitle').textContent = kind === 'win' ? 'You win!' : kind === 'lose' ? 'Caught!' : 'You gave up';
+    $('rMsg').textContent = kind === 'win' ? 'You reached the finish line.' : kind === 'lose' ? 'The chaser got you.' : 'Run ended early.';
+    $('rDist').textContent = km.toFixed(2);
+    $('rTime').textContent = fmtTime(elapsed);
+    $('rAvg').textContent = avg.toFixed(1);
+    $('rBest').textContent = bestKm.toFixed(2);
+    $('newBest').style.display = newBest ? 'block' : 'none';
+    $('modal').classList.add('show');
+    buzz(kind === 'win' ? [200, 100, 200] : [600]);
+    showBest();
+  }
+
+  function resetGame(){
+    clearInterval(S.cdTimer); S.cdTimer = null;
+    cancelAnimationFrame(S.raf);
+    if (S.chaserMarker){ map.removeLayer(S.chaserMarker); S.chaserMarker = null; }
+    trail.setLatLngs([]);
+    clearFinish();
+    S.route = []; S.dist = 0; S.speedKmh = 0; S.start = null; S.last = null; S.prevFix = null;
+    S.follow = true; renderFollow(); setBearing(0); S.bearing = 0;
+    $('gap').className = '';
+    setPhase('idle'); keepAwake(false); renderStats(); showBest();
+    $('go').disabled = !S.fix;
+    if (S.userMarker) map.setView(S.userMarker.getLatLng(), 18);
+  }
+
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden && (S.phase === 'countdown' || S.phase === 'chase')) keepAwake(true);
+  });
+
+  renderFollow(); renderFlagBtn(); startGps();
+})();
+</script>
+</body>
+</html>
